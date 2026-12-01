@@ -7,6 +7,9 @@
 export const TABLE = {
   TRADE_RECORD: "t_trade_record",
   TRADE_MATCHED: "t_trade_matched_record",
+  // MCP（caishen-mcp queryMoneyHistory）暂存表：日粒度、只有 opName 没有 op 码，
+  // 与 REST 同步的 t_trade_record 口径不同，独立存放，不参与买卖配对/收益。
+  TRADE_RECORD_MCP: "t_trade_record_mcp",
 };
 
 // ============================ 交易操作类型 ============================

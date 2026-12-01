@@ -38,6 +38,9 @@ import { join } from "node:path";
 
 const SITE = "stock";
 const LOGIN_URL = "https://client.schwab.com/Areas/Access/Login?lang=zh-cn";
+// 登录态探测用：客户站账户页 + 登录页路径判别
+const ACCOUNTS_URL = "https://client.schwab.com/app/accounts/summary";
+const LOGIN_PATH_RE = /\/Areas\/Access\/Login/i;
 const GATEWAY_HOST = "sws-gateway-nr.schwab.com";
 // 登录 widget iframe 的 id / name（两处匹配共用同一常量）
 const FRAME_NAME = "lmsIframe";
@@ -84,6 +87,33 @@ function isFinalLoggedInUrl(url) {
   if (/sws-gateway/i.test(u)) return false;
   return /client\.schwab\.com|www\.schwab\.com/i.test(u);
 }
+
+// ============================ 登录态快速探测 ============================
+
+/**
+ * 登录态快速探测（默认先走这一步，`--force` 跳过）。
+ * 判据 = 访问客户站账户页会不会被踢回登录页：
+ *   - 有效：停在 client.schwab.com/app/accounts/...（实测约 15~20 分钟内有效）
+ *   - 失效：服务端 302 到 /Areas/Access/Login?SessionTimeOut=y
+ * 账户页是 SPA，客户端跳转可能比首屏晚到，所以要求「非登录页」连续成立 reads 次才认已登录；
+ * 停在 gateway/中转域等中间态一律按未登录处理（宁可多跑一次登录，也不要把死会话交给 sync）。
+ * 全程只导航、读 URL，不碰任何凭据。
+ */
+async function probeSchwabSession(page, { reads = 3, intervalS = 1 } = {}) {
+  await page.goto(ACCOUNTS_URL).catch(() => {});
+  let url = "";
+  for (let i = 0; i < reads; i += 1) {
+    url = String(await page.evaluate("location.href").catch(() => ""));
+    if (LOGIN_PATH_RE.test(url)) return { loggedIn: false, url };
+    if (i < reads - 1) await page.sleep(intervalS);
+  }
+  return { loggedIn: isFinalLoggedInUrl(url), url };
+}
+
+/** 纯函数导出，供 scripts/selftest.js 用假 page 覆盖登录态探测（导入即注册命令，但不联网、不发凭据） */
+export const schwabLoginPure = {
+  probeSchwabSession, isFinalLoggedInUrl, isLoginPage, LOGIN_PATH_RE, ACCOUNTS_URL,
+};
 
 // ============================ TOTP（纯 Node 实现） ============================
 
@@ -861,10 +891,10 @@ cli({
   site: SITE,
   name: "login-schwab",
   description:
-    "自动登录嘉信理财（client.schwab.com，两步）：凭据/密钥统一从 ~/.duckdb/stock/stock.config 读取（SCHWAB_USERNAME / SCHWAB_PASSWORD / SCHWAB_SECRET，兼容旧键 SCHWAB_SCRET），也可 --user/--pass/--secret 覆盖；TOTP 验证码自动填入",
+    "自动登录嘉信理财（client.schwab.com，两步）：先访问账户页探登录态，会话有效直接返回 already_logged_in（秒级、不发凭据；--force 强制重登）；需要登录时凭据/密钥统一从 ~/.duckdb/stock/stock.config 读取（SCHWAB_USERNAME / SCHWAB_PASSWORD / SCHWAB_SECRET，兼容旧键 SCHWAB_SCRET），也可 --user/--pass/--secret 覆盖；TOTP 验证码自动填入",
   access: "write",
   example:
-    "opencli stock login-schwab                               # 配置文件凭据 + TOTP 自动登录\nopencli stock login-schwab --user u --pass p              # 命令行凭据覆盖配置\nopencli stock login-schwab --wait-manual                  # 人工在窗口点选保存的密码，自动继续\nopencli stock login-schwab --config /path/to/stock.config",
+    "opencli stock login-schwab                               # 先探登录态，失效才用配置文件凭据 + TOTP 登录\nopencli stock login-schwab --force                         # 跳过探测，强制重走密码 + OTP\nopencli stock login-schwab --user u --pass p              # 命令行凭据覆盖配置\nopencli stock login-schwab --wait-manual                  # 人工在窗口点选保存的密码，自动继续\nopencli stock login-schwab --config /path/to/stock.config",
   domain: "client.schwab.com",
   strategy: Strategy.UI,
   browser: true,
@@ -880,6 +910,7 @@ cli({
     { name: "wait-manual", type: "int", default: 0, help: `凭据不可用时等待人工在浏览器窗口填充的秒数（默认 0=不等待，>0 启用）` },
     { name: "secret", type: "string", default: "", help: `TOTP base32 密钥；缺省读配置文件 ${CFG_KEY_SECRET}（兼容旧键 ${CFG_KEY_SECRET_LEGACY}）` },
     { name: "max-attempts", type: "int", default: 3, help: "OTP 验证码提交的最大重试次数（1-6），每次自动生成新码" },
+    { name: "force", type: "bool", default: false, help: "跳过登录态探测，强制重走密码 + OTP 登录" },
     // 声明 timeout 参数后 opencli 框架按此值下发整条命令的 deadline；
     // 缺省值必须覆盖「点击登入 → 嘉信慢跳转（实测可达 90s）→ OTP 页渲染 → 提交重试」全程
     // （框架默认 60s 会在跳转中途杀进程，表现为浏览器停在验证码页但脚本不再填码）。
@@ -890,6 +921,7 @@ cli({
     const manualWait = Math.max(0, Math.min(600, Number(kwargs["wait-manual"]) || 0));
     const maxAttempts = Math.max(1, Math.min(6, Number(kwargs["max-attempts"]) || 3));
     const configFile = String(kwargs.config || DEFAULT_CONFIG_FILE).trim();
+    const force = Boolean(kwargs.force);
 
     // 统一配置：命令行参数 > 配置文件（用户名/密码/密钥）
     warnIfConfigPermsLoose(configFile);
@@ -907,6 +939,21 @@ cli({
 
     const done = (status, credentialSource, otpAttempts, url, u = "") =>
       [{ status, user: u || user, credentialSource, otpAttempts, finalUrl: url }];
+
+    // ---- 登录态快速探测（放在打开登录页之前，`--force` 跳过）----
+    // 会话还活着时连配置文件都不读、不发任何凭据：四步「交易同步」链因此每轮最多只有一次
+    // 真实登录，而不是每次调用都给嘉信发一遍密码 + OTP（实测连跑 3 次会触发反自动化）。
+    if (!force) {
+      log.info(`探测嘉信登录态：访问 ${ACCOUNTS_URL}`);
+      const probe = await probeSchwabSession(page);
+      if (probe.loggedIn) {
+        log.success(`已在登录状态：${probe.url}`);
+        return done("already_logged_in", "session", 0, probe.url);
+      }
+      log.info(`登录态不可用（当前落在 ${probe.url || "未取到地址"}），走密码 + OTP 登录`);
+    } else {
+      log.info("--force：跳过登录态探测，直接走密码 + OTP");
+    }
 
     log.info(`打开 ${LOGIN_URL}`);
     await page.goto(LOGIN_URL);

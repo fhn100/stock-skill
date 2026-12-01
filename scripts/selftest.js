@@ -547,3 +547,89 @@ test("dropShadowSchwabTrades：订单号时有时无导致的同内容双键只�
   assert.equal(out.records.length, 2);
   assert.equal(out.skipped, 0);
 });
+
+// ============================ 嘉信登录态探测（login-schwab） ============================
+
+/**
+ * 探测逻辑在插件 resources/stock/login-schwab.js 里（导出的 schwabLoginPure）。
+ * 这里只喂假 page：真实探测会导航到嘉信账户页，而连续探测/登录会触发嘉信反自动化，
+ * 所以三种 URL 形态（有效 / 被踢回登录页 / 卡在中转域）必须在假对象上覆盖。
+ */
+const schwabLogin = await import(new URL("../resources/stock/login-schwab.js", import.meta.url).href)
+  .then((m) => m.schwabLoginPure)
+  .catch(() => null);
+const loginSkip = schwabLogin ? false : "未能加载 resources/stock/login-schwab.js（先在 resources/stock 下 npm install）";
+
+/** 假 page：按调用顺序吐出 urls（超出末位则重复），记录导航与等待，不联网 */
+function stubSchwabPage(urls) {
+  const seen = { goto: [], sleeps: [] };
+  let i = 0;
+  return {
+    seen,
+    goto: async (url) => { seen.goto.push(url); },
+    evaluate: async () => urls[Math.min(i++, urls.length - 1)],
+    sleep: async (s) => { seen.sleeps.push(s); },
+  };
+}
+
+test("probeSchwabSession：连续 3 次停在账户页才判已登录，且只导航账户页、不读凭据", { skip: loginSkip }, async () => {
+  const acct = "https://client.schwab.com/app/accounts/summary";
+  const page = stubSchwabPage([acct, acct, acct]);
+  const r = await schwabLogin.probeSchwabSession(page);
+  assert.equal(r.loggedIn, true);
+  assert.equal(r.url, acct);
+  assert.deepEqual(page.seen.goto, [schwabLogin.ACCOUNTS_URL]);
+  assert.equal(page.seen.sleeps.length, 2); // 3 次读取之间等待 2 次
+});
+
+test("probeSchwabSession：被踢回 /Areas/Access/Login?SessionTimeOut=y → 未登录且立即短路", { skip: loginSkip }, async () => {
+  const page = stubSchwabPage(["https://client.schwab.com/Areas/Access/Login?SessionTimeOut=y", "x", "x"]);
+  const r = await schwabLogin.probeSchwabSession(page);
+  assert.equal(r.loggedIn, false);
+  assert.match(r.url, /SessionTimeOut=y/);
+  assert.equal(page.seen.sleeps.length, 0); // 命中登录页就不再轮询，省掉 2 秒
+});
+
+test("probeSchwabSession：停在 sws-gateway 中转域、读不到地址一律判未登录（不放死会话过去）", { skip: loginSkip }, async () => {
+  const mid = await schwabLogin.probeSchwabSession(
+    stubSchwabPage(["https://sws-gateway-nr.schwab.com/authorize?x=1", "https://sws-gateway-nr.schwab.com/authorize?x=1", "https://sws-gateway-nr.schwab.com/authorize?x=1"]),
+  );
+  assert.equal(mid.loggedIn, false);
+  const blank = await schwabLogin.probeSchwabSession(stubSchwabPage(["", "", ""]));
+  assert.equal(blank.loggedIn, false);
+});
+
+test("isFinalLoggedInUrl：登录页/中转域/非 schwab 域都不算到达客户主站", { skip: loginSkip }, () => {
+  const f = schwabLogin.isFinalLoggedInUrl;
+  assert.equal(f("https://client.schwab.com/Areas/Access/Login?lang=zh-cn"), false);
+  assert.equal(f("https://client.schwab.com/app/accounts/summary"), true);
+  assert.equal(f("https://www.schwab.com/"), true);
+  assert.equal(f("https://sws-gateway-nr.schwab.com/authorize"), false);
+  assert.equal(f("https://example.com/app/accounts/summary"), false);
+});
+
+// ============================ 未匹配查询默认口径：代码与文档一致 ============================
+
+/**
+ * unmatched.js 的默认口径（只看主力账户 + 单一算法判定）是用户能直接感知的行为，
+ * 改代码没改文档就会让按文档口径的回答出错，这里做静态比对兜底。
+ */
+test("unmatched.js 默认账户/算法口径与 README、SKILL.md 说明一致", () => {
+  const root = path.join(import.meta.dirname, "..");
+  const src = fs.readFileSync(path.join(root, "scripts", "unmatched.js"), "utf8");
+  const account = /const DEFAULT_ACCOUNT = "([^"]+)"/.exec(src)?.[1];
+  const strategy = /const DEFAULT_STRATEGY = "([^"]+)"/.exec(src)?.[1];
+  assert.ok(account && strategy, `unmatched.js 默认常量解析失败: account=${account} strategy=${strategy}`);
+  assert.ok(["lifo", "fifo", "psf"].includes(strategy), `默认算法口径非法: ${strategy}`);
+
+  // 默认值必须真的进入 opts，否则常量只是注释
+  assert.match(src, /account: DEFAULT_ACCOUNT/, "opts.account 未使用 DEFAULT_ACCOUNT");
+  assert.match(src, /strategy: DEFAULT_STRATEGY/, "opts.strategy 未使用 DEFAULT_STRATEGY");
+
+  for (const file of ["README.md", "SKILL.md"]) {
+    const doc = fs.readFileSync(path.join(root, file), "utf8");
+    assert.ok(doc.includes(account), `${file} 未写明默认账户 ${account}`);
+    assert.ok(new RegExp(`默认 \`?${strategy}\`?`).test(doc), `${file} 未写明默认算法口径 ${strategy}`);
+    assert.ok(doc.includes("--account all"), `${file} 未写明 --account all 可查全部账户`);
+  }
+});

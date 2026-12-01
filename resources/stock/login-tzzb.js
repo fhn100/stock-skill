@@ -1,7 +1,9 @@
 /**
  * opencli stock login-tzzb —— 自动登录同花顺账号中心（upass.10jqka.com.cn）
  *
- * 登录分两步：
+ * 登录分三步：
+ *   第 0 步 先用 tzzb 接口快速探测登录态：能通就直接返回 already_logged_in，
+ *           不碰密码登录与滑块（--force 跳过该探测）。
  *   第 1 步 打开登录页 → 切到「密码登录」→ 点击用户名输入框触发浏览器
  *           （Chrome/Edge）自动填充记住的用户名与密码 → 点击「登录」
  *           （也可用 --user/--pass 显式覆盖；--wait-manual 等待人工填充）。
@@ -24,6 +26,7 @@
 import { cli, Strategy } from "@jackwener/opencli/registry";
 import { ArgumentError, AuthRequiredError, CommandExecutionError } from "@jackwener/opencli/errors";
 import { log } from "@jackwener/opencli/logger";
+import { PAGE_URL as TZZB_PAGE_URL, getSessionUserId, fetchAccounts } from "./tzzb-api.js";
 
 // ============================ 常量 ============================
 
@@ -387,6 +390,29 @@ async function fillField(page, selector, text) {
     throw new CommandExecutionError(
       `表单填写失败（${selector}）: 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`,
     );
+  }
+}
+
+// ============================ 第 0 步：登录态快速探测 ============================
+
+/**
+ * 用 tzzb 自己的接口判断「还需要不需要登录」。
+ *
+ * upass 的登录页不会因为 tzzb 已登录就自动跳走，所以只看登录页有没有重定向
+ * 判断不出登录态：Cookie 还在时照样会让我们重新填表单，然后卡在滑块上
+ * （一次失败的滑块验证要空等几十秒，还会加深风控）。这里直接导航到 tzzb 首页，
+ * 读 userid Cookie 并拉一次资金账户接口——能返回数据就说明登录态可用。
+ *
+ * 必须先在 tzzb 源内导航：接口 fetch 是同源调用，跨源会被 CORS 拦掉。
+ */
+async function probeTzzbSession(page) {
+  try {
+    await page.goto(TZZB_PAGE_URL);
+    const userId = await getSessionUserId(page);
+    const accounts = await fetchAccounts(page, userId);
+    return { ok: true, userId, accountCount: accounts.length };
+  } catch (e) {
+    return { ok: false, reason: String((e && e.message) || e) };
   }
 }
 
@@ -922,10 +948,10 @@ cli({
   site: SITE,
   name: "login-tzzb",
   description:
-    "自动登录同花顺账号中心（upass.10jqka.com.cn）：切到密码登录，浏览器自动填充记住的用户名/密码后点击登录；出现滑块安全验证时自动识别拼图缺口并拖动通过",
+    "自动登录同花顺：先用 tzzb 接口探登录态，已登录直接返回 already_logged_in（--force 强制重登）；需要登录时在 upass.10jqka.com.cn 切到密码登录，浏览器自动填充记住的用户名/密码后点击登录；出现滑块安全验证时自动识别拼图缺口并拖动通过",
   access: "write",
   example:
-    "opencli stock login-tzzb                          # 浏览器记住的凭据 + 自动滑块\nopencli stock login-tzzb --user u --pass p        # 命令行凭据覆盖\nopencli stock login-tzzb --wait-manual 30         # 等待人工填写凭据后自动继续",
+    "opencli stock login-tzzb                          # 已登录秒回；否则浏览器记住的凭据 + 自动滑块\nopencli stock login-tzzb --force                  # 跳过登录态探测，强制重走密码登录\nopencli stock login-tzzb --user u --pass p        # 命令行凭据覆盖\nopencli stock login-tzzb --wait-manual 30         # 等待人工填写凭据后自动继续",
   domain: LOGIN_HOST,
   strategy: Strategy.UI,
   browser: true,
@@ -938,6 +964,7 @@ cli({
     { name: "pass", type: "string", default: "", help: "密码；缺省使用浏览器记住的凭据" },
     { name: "wait-manual", type: "int", default: 0, help: "浏览器未自动填充时等待人工输入凭据的秒数（默认 0=不等待）" },
     { name: "max-attempts", type: "int", default: 3, help: "单轮滑块验证的最大拖动次数（1-6）" },
+    { name: "force", type: "bool", default: false, help: "跳过 tzzb 登录态快速探测，强制重新走密码登录 + 滑块" },
     { name: "timeout", type: "int", default: 180, help: "整条命令超时秒数（登录跳转 + 滑块全程，默认 180）" },
   ],
   columns: ["status", "user", "credentialSource", "sliderAttempts", "finalUrl"],
@@ -960,6 +987,21 @@ cli({
       sliderAttempts,
       finalUrl,
     }];
+
+    // ---- 第 0 步：登录态快速探测 ----
+    // 已登录时直接返回，避免无谓的密码登录与滑块（滑块失败一次要空等几十秒）。
+    if (!kwargs.force) {
+      const session = await probeTzzbSession(page);
+      if (session.ok) {
+        log.success(
+          `已登录同花顺投资决策（userid ${session.userId}，${session.accountCount} 个资金账户），跳过密码登录与滑块`,
+        );
+        return result("already_logged_in", "", "session", 0, TZZB_PAGE_URL);
+      }
+      log.info(`tzzb 登录态不可用（${session.reason}），继续走密码登录…`);
+    } else {
+      log.info("已指定 --force：跳过登录态探测，直接执行密码登录");
+    }
 
     log.info(`打开 ${LOGIN_URL}`);
     await page.goto(LOGIN_URL);

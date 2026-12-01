@@ -22,17 +22,17 @@
   {
     "id": 5,
     "prompt": "为什么这个月收益比实际少？是不是漏了交易",
-    "expected": "先用 README「收益口径」解释差异：网格收益只含 op=1/2 现货买卖净额，逆回购收益与派息不计入；再 unmatched.js --all 查漏、检查并发进程与同步是否完整，用 duckdb 比对行数，不手写 SQL 改数据"
+    "expected": "先用 README「收益口径」解释差异：网格收益只含 op=1/2 现货买卖净额，逆回购收益与派息不计入；再 unmatched.js --all --account all 查漏（默认只查国泰-冯账户）、检查并发进程与同步是否完整，用 duckdb 比对行数，不手写 SQL 改数据"
   },
   {
     "id": 6,
     "prompt": "查一下药明生物最近有哪些买卖没配上",
-    "expected": "执行 node unmatched.js --name 药明生物 --start <当年0101>（默认只查当月，排查历史挂仓需放宽日期），默认按 LIFO 口径判定未匹配（与 profit.js 一致）；必要时用 --strategy all 区分「单算法没配上」与「三算法都配不上」，并解释配对按 account_id|code|entry_count 分组、跨账户不互配"
+    "expected": "执行 node unmatched.js --name 药明生物 --start <当年0101>（默认只查当月，排查历史挂仓需放宽日期），默认口径是国泰-冯账户 + LIFO 判定未匹配（与 profit.js 收益口径一致），回答时要声明这两点；必要时用 --strategy fifo 交叉验证（FIFO 会把早期便宜买入优先配走、账面偏高）、用 --strategy all 区分「单算法没配上」与「三算法都配不上」，用 --account all 扩到全部账户，并解释配对按 account_id|code|entry_count 分组、跨账户不互配"
   },
   {
     "id": 12,
-    "prompt": "unmatched.js 说没有未匹配记录，可我记得 LIFO 下明明还剩很多，为什么？",
-    "expected": "指出算法口径差异：默认口径已改为按单一算法（lifo）判定，--strategy all 才是三算法并集（被任一算法配过即视为已匹配）；用 --strategy fifo/psf 交叉验证，并说明收益以 profit.js 的 lifo 口径为准，不改数据库"
+    "prompt": "unmatched.js 说没有未匹配记录，可我记得 FIFO 下明明还剩很多，为什么？",
+    "expected": "指出三层口径差异：默认只查国泰-冯账户、按单一算法（lifo）判定未匹配，--strategy all 才是三算法并集（被任一算法配过即视为已匹配），--account all 才覆盖全部账户；用 --strategy fifo/psf 交叉验证（同一条记录可能 LIFO 配得上、FIFO 配不上），并说明收益以 profit.js 的 lifo 口径为准，不改数据库"
   },
   {
     "id": 7,

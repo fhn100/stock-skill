@@ -53,3 +53,39 @@ export async function ensureSchema(db) {
   await db.run(TRADE_MATCHED_DDL);
   for (const sql of [...TRADE_INDEX_DDL, ...MATCHED_INDEX_DDL]) await db.run(sql);
 }
+
+// ============================ MCP 暂存表 ============================
+// caishen-mcp 的 queryMoneyHistory 是有损投影：只有 opName（无 op 码）、只有 entryDate
+// （日粒度，无 entry_time）、无 market_code/oid。无法复现 t_trade_record 的 history_id，
+// 故独立成表、原样保留 MCP 字段（含 raw_json），不参与配对/收益。由 sync-tzzb-mcp.js 写入。
+
+/** MCP 暂存表列顺序 = 插入列顺序 */
+export const MCP_COLUMNS = [
+  "row_id", "account_id", "account_name", "account_group", "account_type",
+  "code", "name", "op_name", "entry_date", "entry_price", "entry_count",
+  "entry_cost", "entry_money", "commission", "commission_rate",
+  "transfer_fee", "transfer_fee_rate", "fee_total", "valid", "remark",
+  "future", "account_last_sync", "synced_at", "raw_json",
+];
+
+export const TRADE_RECORD_MCP_DDL = `CREATE TABLE IF NOT EXISTS ${TABLE.TRADE_RECORD_MCP} (
+    row_id VARCHAR PRIMARY KEY,
+    account_id VARCHAR, account_name VARCHAR, account_group VARCHAR, account_type VARCHAR,
+    code VARCHAR, "name" VARCHAR, op_name VARCHAR, entry_date VARCHAR,
+    entry_price DECIMAL(18,4), entry_count BIGINT, entry_cost DECIMAL(18,4),
+    entry_money DECIMAL(18,4), commission DECIMAL(18,4), commission_rate VARCHAR,
+    transfer_fee DECIMAL(18,4), transfer_fee_rate VARCHAR, fee_total DECIMAL(18,4),
+    valid VARCHAR, remark VARCHAR, future VARCHAR,
+    account_last_sync VARCHAR, synced_at TIMESTAMP, raw_json VARCHAR)`;
+
+export const MCP_INDEX_DDL = [
+  `CREATE INDEX IF NOT EXISTS idx_mcp_account_date ON ${TABLE.TRADE_RECORD_MCP}(account_id, entry_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_mcp_code ON ${TABLE.TRADE_RECORD_MCP}(code)`,
+  `CREATE INDEX IF NOT EXISTS idx_mcp_entry_date ON ${TABLE.TRADE_RECORD_MCP}(entry_date)`,
+];
+
+/** 只建 MCP 暂存表（幂等）；不触碰 t_trade_record / t_trade_matched_record */
+export async function ensureMcpSchema(db) {
+  await db.run(TRADE_RECORD_MCP_DDL);
+  for (const sql of MCP_INDEX_DDL) await db.run(sql);
+}

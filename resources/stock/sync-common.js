@@ -51,8 +51,13 @@ export function lastDayOfMonth(yyyymmdd) {
   return `${yyyymmdd.slice(0, 4)}${String(mm).padStart(2, "0")}${String(new Date(yyyy, mm, 0).getDate()).padStart(2, "0")}`;
 }
 
-/** 默认同步当月；只给 start 时补齐到该月月末 */
-export function resolveDateRange(kwargs) {
+/**
+ * 默认同步当月；只给 start 时补齐到该月月末。
+ * today 传 "YYYY-MM-DD"/"YYYYMMDD" 时，默认「当月」按该日期所在月份计算
+ * （美股同步按美东日期：北京月初/清晨时美东仍在上个月，按本机月份会漏掉最近交易日）；
+ * 不传则按本机日期，A 股场景正确。
+ */
+export function resolveDateRange(kwargs, today) {
   if (kwargs.start) {
     const startDate = normalizeDate(kwargs.start, "start");
     const endDate = kwargs.end ? normalizeDate(kwargs.end, "end") : lastDayOfMonth(startDate);
@@ -60,8 +65,14 @@ export function resolveDateRange(kwargs) {
     return { startDate, endDate };
   }
   if (kwargs.end) throw new ArgumentError("只指定 end 时无法确定起始日期，请同时指定 start");
-  const now = new Date();
-  const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}`;
+  let ym;
+  if (today != null && String(today).trim() !== "") {
+    const digits = normalizeDate(today, "today");
+    ym = digits.slice(0, 6);
+  } else {
+    const now = new Date();
+    ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}`;
+  }
   return { startDate: `${ym}01`, endDate: lastDayOfMonth(ym) };
 }
 

@@ -483,12 +483,14 @@ async function syncSchwab(page, kwargs) {
   // 默认只同步当月（与 sync-tzzb 一致）；区间下发给接口（fromDate/toDate + SpecifyDateRange），
   // 由服务端过滤，月同步只需一页左右。回补历史时显式传入 start/end，
   // 例如 opencli stock sync-schwab 20240101 20261031。
-  const { startDate: s, endDate: e } = resolveDateRange(kwargs);
+  // 默认「当月」按美东日期判定：美股交易日比北京晚一天，月初或北京清晨时美东仍在
+  // 前一交易日/上个月，按本机月份会把最近交易日整个排除在区间外。
+  const today = schwabToday();
+  const { startDate: s, endDate: e } = resolveDateRange(kwargs, today);
   const startDate = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
   let endDate = `${e.slice(0, 4)}-${e.slice(4, 6)}-${e.slice(6, 8)}`;
   // 接口拒绝未来日期（400 "ToDate cannot be a date in the future"）。默认当月月末通常还在未来，
   // 必须夹到美东的今天，否则每月中旬前同步必然失败。
-  const today = schwabToday();
   if (endDate > today) {
     log.info(`结束日期 ${endDate} 晚于今天，接口不允许未来日期，按 ${today} 同步`);
     endDate = today;
@@ -558,7 +560,7 @@ cli({
   site: "stock",
   name: "sync-schwab",
   access: "write",
-  description: "同步嘉信证券(Schwab)美股交易记录到本地 DuckDB（默认当月，可给日期区间回补；复用 opencli stock login-schwab 的浏览器会话）",
+  description: "同步嘉信证券(Schwab)美股交易记录到本地 DuckDB（默认美东当月，可给日期区间回补；复用 opencli stock login-schwab 的浏览器会话）",
   example:
     "opencli stock login-schwab                          # 先登录，浏览器会话保持嘉信登录态\nopencli stock sync-schwab                           # 当月（默认）\nopencli stock sync-schwab 20261001 20261031         # 指定区间\nopencli stock sync-schwab 20240101 20261031         # 回补更早的历史区间\nopencli stock sync-schwab 20261001 20261031 --dry-run",
   domain: SCHWAB_SITE,
@@ -572,8 +574,8 @@ cli({
   // 从浏览器请求头里取 Bearer token，再导航到 ausgateway 源下同源调用交易接口。
   navigateBefore: false,
   args: [
-    { name: "start", type: "string", positional: true, help: "开始日期 YYYYMMDD，默认当月 1 日" },
-    { name: "end", type: "string", positional: true, help: "结束日期 YYYYMMDD，默认 start 所在月月末（不给 start 时为当月月末）；晚于今天时按今天处理（接口拒绝未来日期）" },
+    { name: "start", type: "string", positional: true, help: "开始日期 YYYYMMDD，默认美东当月 1 日" },
+    { name: "end", type: "string", positional: true, help: "结束日期 YYYYMMDD，默认 start 所在月月末（不给 start 时为美东当月月末）；晚于美东今天时按今天处理（接口拒绝未来日期）" },
     { name: "account", type: "string", default: SCHWAB_DEFAULT_ACCOUNT_NAME, help: "账户名（写入 account_name，account_id 由其派生；改名等于另起一套记录，会重复计收益）" },
     { name: "account-id", type: "string", default: SCHWAB_DEFAULT_ACCOUNT_ID, help: "嘉信账号 selectedAccountId（同时写入 manual_id）" },
     { name: "dry-run", type: "bool", default: false, help: "只拉取与解析，不写库" },

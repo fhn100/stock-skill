@@ -1,0 +1,70 @@
+{
+  "data": [
+    {
+      "id": "cal_sales",
+      "kind": "default-caliber",
+      "name": "销售额",
+      "definition": "剔除取消/退货订单后 SUM(数量 × 单价)",
+      "granularity": "per-order",
+      "denominator": "有效订单",
+      "includeReturns": false,
+      "active": true,
+      "datasets": [],
+      "status": "user-confirmed",
+      "source": "user",
+      "revision": 0,
+      "updatedAt": "2026-11-20T09:13:19.441Z",
+      "archived": false
+    },
+    {
+      "id": "cal_aov",
+      "kind": "default-caliber",
+      "name": "客单价",
+      "definition": "销售额 ÷ 有效订单数",
+      "granularity": "per-order",
+      "denominator": "有效订单数",
+      "includeReturns": false,
+      "active": true,
+      "datasets": [],
+      "status": "user-confirmed",
+      "source": "user",
+      "revision": 0,
+      "updatedAt": "2026-11-20T09:13:19.441Z",
+      "archived": false
+    },
+    {
+      "id": "cal_repurchase_rate",
+      "kind": "default-caliber",
+      "name": "复购率",
+      "definition": "下单 ≥2 次的客户数 ÷ 有客户标识的客户数",
+      "granularity": "per-customer",
+      "denominator": "有客户标识的客户数",
+      "includeReturns": false,
+      "active": true,
+      "datasets": [],
+      "status": "user-confirmed",
+      "source": "user",
+      "revision": 0,
+      "updatedAt": "2026-11-20T09:13:19.441Z",
+      "archived": false
+    },
+    {
+      "id": "cal_return_rate",
+      "kind": "default-caliber",
+      "name": "退货率",
+      "definition": "取消/退货订单数 ÷ 全部订单数",
+      "granularity": "per-order",
+      "denominator": "全部订单数",
+      "includeReturns": true,
+      "active": true,
+      "datasets": [],
+      "status": "user-confirmed",
+      "source": "user",
+      "revision": 0,
+      "updatedAt": "2026-11-20T09:13:19.441Z",
+      "archived": false
+    }
+  ],
+  "revision": 1,
+  "updatedAt": "2026-11-20T09:13:19.441Z"
+}

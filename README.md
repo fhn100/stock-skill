@@ -6,7 +6,7 @@
 
 - 🔄 **数据同步**：`opencli stock sync-tzzb` 复用浏览器登录态，自动分页同步同花顺账户与交易记录（接口在浏览器上下文内发起，token/Cookie 不落盘，幂等）
 - 🔐 **同花顺登录**：`opencli stock login-tzzb` 自动完成 `upass.10jqka.com.cn` 密码登录（浏览器自动填充 + 滑块验证自动识别缺口拖动），登录态同时适用于 `tzzb.10jqka.com.cn`（sync-tzzb 用）
-- 🇺🇸 **嘉信接口同步**：`opencli stock sync-schwab`（先 `opencli stock login-schwab`）直连 `ausgateway.schwab.com` 交易接口拉美股成交，**美股数据的唯一写入路径**；默认同步当月，可给日期区间回补历史；买卖按 1 股拆分入库、无代码的现金流水照常入库（不拆），`history_id` 幂等，重跑覆盖不重复
+- 🇺🇸 **嘉信接口同步**：`opencli stock sync-schwab`（先 `opencli stock login-schwab`）直连 `ausgateway.schwab.com` 交易接口拉美股成交，**美股数据的唯一写入路径**；默认同步美东当月（美股交易日按美东日期，月初/北京清晨时美东仍在上个月），可给日期区间回补历史；买卖按 1 股拆分入库、无代码的现金流水照常入库（不拆），`history_id` 幂等，重跑覆盖不重复
 - 🔗 **交易匹配**：自动匹配买卖记录（最短持有优先，仅盈利配对）
 - 💰 **收益统计**：查询网格收益（含币种列，美股/A 股分列不可跨币种加总）
 - 🔍 **未匹配排查**：查询未配对的买卖记录
@@ -93,8 +93,12 @@ opencli stock sync-tzzb
 cd ~/.agents/skills/stock-skill/scripts
 node profit.js
 
-# 排查未匹配记录（默认 LIFO 口径，与 profit.js 一致）
+# 排查未匹配记录（默认只看国泰-冯账户、LIFO 口径，与 profit.js 收益口径一致）
 node unmatched.js
+# 换 FIFO 口径交叉验证（FIFO 会把早期便宜买入优先配走，账面偏高）
+node unmatched.js --strategy fifo
+# 查全部账户
+node unmatched.js --account all
 # 看三种算法都配不上的「真」未匹配
 node unmatched.js --strategy all
 ```
@@ -119,10 +123,11 @@ cd ~/.agents/skills/stock-skill/scripts && node profit.js
 | `opencli stock login-schwab` | `[--user] [--pass] [--secret] [--config] [--wait-manual]` | 自动登录嘉信理财 `client.schwab.com`（用户名+密码+TOTP 两步），凭据读 `~/.duckdb/stock/stock.config`；会话持久化供 `sync-schwab` 复用 |
 | `opencli stock login-tzzb` | `[--user] [--pass] [--wait-manual] [--max-attempts] [--timeout]` | 自动登录同花顺账号中心 `upass.10jqka.com.cn`：切到密码登录后点击用户名触发浏览器自动填充记住的账号（也可 `--user/--pass` 覆盖），点登录后若出现滑块安全验证，自动识别拼图缺口并拖动通过（`--max-attempts` 单轮拖动次数，默认 3）。登录态对 `tzzb.10jqka.com.cn` 同样有效，`sync-tzzb` 可直接复用 |
 | `opencli stock sync-tzzb` | `[startDate] [endDate] [--dry-run]` | 同花顺（A 股/港股）账户与交易记录同步，日期格式 YYYYMMDD，默认当月；需先 `opencli stock login-tzzb`（或手动登录同花顺投资决策页）。美股不在这里，走 `opencli stock sync-schwab` |
-| `opencli stock sync-schwab` | `[startDate] [endDate] [--account] [--account-id] [--dry-run] [--timeout]` | **美股数据唯一写入路径**。嘉信(Schwab)接口同步：从浏览器会话取 Bearer token 后同源调用 `ausgateway` 交易接口，自动分页（末页不再返回游标即停止）。买卖按 1 股拆分（金额/费用均摊，尾差落最后一条），现金流水不拆；默认同步当月，给日期可指定/回补区间（区间以 `fromDate`/`toDate` 下发接口，`timeFrame="SpecifyDateRange"`，服务端过滤）；`history_id` 幂等，重跑覆盖不重复；接口无成交时间，统一记 `16:00:00`；需先 `opencli stock login-schwab` |
+| `opencli stock sync-schwab` | `[startDate] [endDate] [--account] [--account-id] [--dry-run] [--timeout]` | **美股数据唯一写入路径**。嘉信(Schwab)接口同步：从浏览器会话取 Bearer token 后同源调用 `ausgateway` 交易接口，自动分页（末页不再返回游标即停止）。买卖按 1 股拆分（金额/费用均摊，尾差落最后一条），现金流水不拆；默认同步美东当月，给日期可指定/回补区间（区间以 `fromDate`/`toDate` 下发接口，`timeFrame="SpecifyDateRange"`，服务端过滤）；`history_id` 幂等，重跑覆盖不重复；接口无成交时间，统一记 `16:00:00`；需先 `opencli stock login-schwab` |
 | `node match.js` | `[--strategy lifo\|fifo\|psf\|all] [--db <path>]` | 匹配本地库中未配对的买卖记录，默认 `all`=三算法都跑（纯本地，`profit.js` 已内置此步，无需单独跑） |
 | `node profit.js` | `[startMonth] [endMonth] [--strategy lifo\|fifo\|psf] [--db <path>]` | 查询收益，月份格式 `YYYY-MM`，默认 `lifo`；一个事务内先清理查询范围内 0 过户费的匹配记录，再全库重算配对（崩溃整体回滚）；输出含**币种列**（US→USD，其余 CNY，跨币种不可加总）；交易记录 0 过户费只统计提示（需 `opencli stock sync-tzzb` 重拉修复）；纯本地 |
-| `node unmatched.js` | `[--code] [--name] [--op] [--start] [--end] [--account] [--strategy lifo\|fifo\|psf\|all] [--all] [--db <path>]` | 查询未匹配记录；默认只列可配对记录（op=1/2 且数量>0）；`--strategy` 决定按哪种算法判定未匹配，默认 `lifo`（与 `profit.js` 一致），`all`=三算法并集，输出末尾附并集对照数；`--all` 是流水口径（含逆回购/派息等非买卖流水） |
+| `node unmatched.js` | `[--code] [--name] [--op] [--start] [--end] [--account] [--strategy lifo\|fifo\|psf\|all] [--all] [--db <path>]` | 查询未匹配记录；默认只列可配对记录（op=1/2 且数量>0）；默认只查 `--account 国泰-冯`（传 `all`/`*`/`全部` 查全部账户）；`--strategy` 决定按哪种算法判定未匹配，默认 `lifo`（与 `profit.js` 收益口径一致），`all`=三算法并集，输出末尾附并集对照数；`--all` 是流水口径（含逆回购/派息等非买卖流水） |
+| `node reset-match.js` | `[--strategy lifo\|fifo\|psf\|all] [--db <path>]` | **全量重建配对（清空匹配表）**：先 `DELETE FROM t_trade_matched_record`（全表无范围），再按策略重跑 `tradeMatch()`（默认 `all`=lifo+fifo+psf）。用于匹配算法/净额费用口径变更后重建，或消除 `profit.js` 局部清理留下的算法间偏移。只碰派生的匹配表，**不动 `t_trade_record`**。⚠️ 清表不可逆且**不包事务**（两步之间中断会停在“已清空未重建”态，交易表完好，重跑即修复）：执行前先备份 `~/.duckdb/stock/stock.db` 并校验 md5、确认无其它写进程（纯本地，不联网） |
 | `node --test selftest.js` | 无 | 纯函数自测：匹配算法、净额口径、嘉信同步纯函数与 `history_id` 主键守卫、日期与表格工具、schema 漂移守卫（不碰数据库；需插件依赖已装，缺失时嘉信用例自动跳过） |
 | `node --test inttest.js` | 无 | 钱路集成测试：临时 DuckDB 库上跑通 `tradeMatch` 落库 + `gridProfit` 三层聚合，校验收益金额、币种派生与 SQL 位置参数绑定 |
 
@@ -214,6 +219,18 @@ node profit.js 2026-01 $(date +%Y-%m)
 opencli stock sync-schwab
 ```
 
+**当重跑不够用时**（`match.js`/`profit.js` 都**不重算已存在的旧配对**，只增量建新人）：若匹配算法本身改了、净额/费用口径改了、或需要 `fifo`/`psf` 配对重新对齐当前基线，只能全量重建（**先备份，禁止手写 SQL DELETE**）：
+```bash
+# 1. 备份并校验
+cd ~/.duckdb/stock && cp -a stock.db stock.db.bak-$(date +%Y%m%d-%H%M%S) && md5sum stock.db*
+
+# 2. 清空匹配表 + 重建三套算法（唯一允许的全库清表入口）
+cd ~/.agents/skills/stock-skill/scripts && node reset-match.js --strategy all
+
+# 3. 验证：重复主键组=0、孤儿配对=0、t_trade_record 计数不变
+node profit.js
+```
+
 ### 同步失败
 
 **检查顺序**：
@@ -255,7 +272,8 @@ stock-skill/
     ├── sql-profit.js  # 收益 SQL
     ├── selftest.js    # 纯函数自测 + schema 漂移守卫（node --test，不碰库）
     ├── inttest.js     # 钱路集成测试（临时 DuckDB 库，校验 tradeMatch+gridProfit）
-    ├── match.js       # 交易匹配入口
+    ├── match.js       # 交易匹配入口（增量：只给未配对记录建新人，不重算旧配对）
+    ├── reset-match.js # 全量重建入口：清空匹配表后重跑三算法（不可逆，先备份）
     ├── profit.js      # 收益查询入口
     └── unmatched.js   # 未匹配记录查询（美股写入在插件 resources/stock/sync-schwab.js，本地无导入脚本）
 ```
